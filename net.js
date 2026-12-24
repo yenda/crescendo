@@ -1,6 +1,7 @@
 // La table partagée. Aucun serveur à nous : les téléphones passent par un relais MQTT public,
 // et tout ce qui y circule est chiffré avec une clé tirée du code de la table.
 const RELAYS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+const KEEP = 24 * 3600; // le relais oublie la table un jour après le dernier geste
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // sans I ni O, qui se confondent avec 1 et 0
 
 export const cleanCode = s => (s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
@@ -52,7 +53,7 @@ export class Table {
     this.setOnline(false);
     const seen = this.seen = { game: false };
     const url = RELAYS[LETTERS.indexOf(this.code[0]) % RELAYS.length];
-    const c = this.client = mqtt.connect(url, { keepalive: 20, reconnectPeriod: 1500, connectTimeout: 8000, clean: true });
+    const c = this.client = mqtt.connect(url, { protocolVersion: 5, keepalive: 20, reconnectPeriod: 1500, connectTimeout: 8000, clean: true });
     const mine = f => (...a) => { if (c === this.client && !this.closed) f(...a); };
     c.on('connect', mine(() => c.subscribe(this.topic + '/#', { qos: 1 }, mine(err => {
       if (err) return;
@@ -99,7 +100,7 @@ export class Table {
   async send(name, value) {
     const c = this.client, text = value === null ? '' : await this.encrypt(value);
     if (c !== this.client || !this.online) return;
-    c.publish(`${this.topic}/${name}`, text, { qos: 1, retain: true });
+    c.publish(`${this.topic}/${name}`, text, { qos: 1, retain: true, properties: { messageExpiryInterval: KEEP } });
   }
 
   play(game) { return this.send('jeu', game); }
