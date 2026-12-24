@@ -1,5 +1,5 @@
 import { THEMES } from './themes.js';
-import { ROUNDS, MIN, MAX, start, next, nextChef, otherTheme, takeOver, reveal, isWrong } from './game.js';
+import { ROUNDS, MIN, MAX, start, next, nextChef, otherTheme, showAnswers, takeOver, reveal, isWrong } from './game.js';
 import { Table, newCode, cleanCode, validCode } from './net.js';
 
 const app = document.getElementById('app'), net = document.getElementById('net'), toast = document.getElementById('toast');
@@ -49,6 +49,7 @@ function strings(g) {
 const rules = `<details><summary>Comment on joue</summary><ol>
   <li>Chacun reçoit un numéro secret, de 1 à 10. Tous les numéros sont différents.</li>
   <li>Un thème s'affiche. Invente une réponse aussi intense que ton numéro : 1 tout doux, 10 au maximum. Interdit de dire ton numéro, même par allusion.</li>
+  <li>Les réponses restent cachées, puis s'affichent toutes ensemble quand tout le monde a répondu.</li>
   <li>Le chef répond aussi, puis dévoile tout le monde du plus petit au plus grand, lui compris.</li>
   <li>Un numéro plus petit que le précédent est une fausse note : une corde casse.</li>
   <li>Vous jouez ensemble. S'il reste une corde après ${ROUNDS} manches, c'est gagné. La baguette change de main à chaque manche.</li>
@@ -83,6 +84,7 @@ const link = () => location.origin + location.pathname + '#' + table.code;
 const mine = p => p.id === table.me.id;
 const num = (g, id) => `<span class="num${g.nums[id] > 5 ? ' fort' : ''}" style="--n:${g.nums[id]}">${g.nums[id]}</span>`;
 const answerOf = (g, id) => { const p = table.players.get(id); return p && p.key === g.key ? p.ans : undefined; };
+const discreet = a => `<em>${a === undefined ? 'cherche encore' : 'a répondu'}</em>`;
 const said = a => a === undefined ? '<em>cherche encore</em>' : a === '' ? '<em>répond à voix haute</em>' : `<q>${esc(a)}</q>`;
 const who = (g, id) => `<strong>${esc(g.names[id])}</strong>${id === g.chef ? '<span class="chef">chef</span>' : ''}`;
 
@@ -119,7 +121,10 @@ function playing(g) {
   const seen = seated && (peek === g.key || g.shown.includes(me)), n = g.nums[me], ans = answerOf(g, me);
   const left = g.seats.filter(id => !g.shown.includes(id)), missing = left.filter(id => answerOf(g, id) === undefined);
   if (chosen && !left.includes(chosen)) chosen = null;
-  const waiting = missing.length ? `Pas encore de réponse : ${missing.map(id => esc(g.names[id])).join(', ')}.` : 'Tout le monde a répondu.';
+  // Personne ne voit les réponses des autres avant que tout le monde ait répondu.
+  const open = g.open === g.key || g.shown.length > 0 || !missing.length, line = id => (open ? said : discreet)(answerOf(g, id));
+  const late = missing.map(id => esc(g.names[id])).join(', ');
+  const waiting = missing.length ? `Pas encore de réponse : ${late}.${open ? '' : ' Les réponses s\'afficheront toutes ensemble.'}` : 'Tout le monde a répondu.';
   paint({
     tete: strings(g),
     corps: `<h1 class="theme">${esc(ask)}</h1>${wedge(seen ? n : 0)}
@@ -131,14 +136,15 @@ function playing(g) {
     reponse: !seated ? '' : ans === undefined
       ? `<form data-form="answer" data-key="${g.key}"><label for="rep">Ta réponse</label><div class="rep"><input id="rep" maxlength="120" autocomplete="off" enterkeyhint="send"><button class="grand">Envoyer</button></div>
         <button type="button" class="lien" data-act="aloud">Je la dis à voix haute</button></form>`
-      : g.shown.includes(me) ? '' : `<p class="dit">${ans === '' ? 'Tu réponds à voix haute.' : `Ta réponse : «&nbsp;${esc(ans)}&nbsp;»`}</p><button class="lien" data-act="edit">Modifier</button>`,
+      : g.shown.includes(me) ? '' : `<p class="dit">${ans !== '' ? `Ta réponse : «&nbsp;${esc(ans)}&nbsp;»` : open ? 'À toi de dire ta réponse à voix haute.' : 'Garde ta réponse pour toi, tu la diras quand tout le monde sera prêt.'}</p>${open ? '' : '<button class="lien" data-act="edit">Modifier</button>'}`,
     gens: `${g.shown.length ? `<h2>Déjà dévoilés</h2><ul class="gens" style="margin-bottom:1.5rem">${sequence(g)}</ul>` : ''}
-      <h2>${chef ? (g.shown.length ? 'Qui vient juste après ?' : 'Tu diriges. Qui a le plus petit numéro ?') : `${esc(g.names[g.chef])} dirige`}</h2>
+      <h2>${chef ? (!open ? 'Tu diriges' : g.shown.length ? 'Qui vient juste après ?' : 'Tu diriges. Qui a le plus petit numéro ?') : `${esc(g.names[g.chef])} dirige`}</h2>
       <p class="doux" style="margin-bottom:.6rem">${waiting}</p>
-      <ul class="gens">${left.map(id => chef
-        ? `<li><button class="ligne" data-act="choose" data-id="${esc(id)}" aria-pressed="${chosen === id}"><span>${who(g, id)}${id === me ? ' (toi)' : ''}${said(answerOf(g, id))}</span></button></li>`
-        : `<li><div class="ligne"><span>${who(g, id)}${id === me ? ' (toi)' : ''}${said(answerOf(g, id))}</span></div></li>`).join('')}</ul>`,
-    actions: chef ? `<button class="grand" data-act="reveal" ${chosen ? '' : 'disabled'}>${chosen ? `Dévoiler ${chosen === me ? 'mon numéro' : esc(g.names[chosen])}` : "Choisis quelqu'un dans la liste"}</button>` : '',
+      <ul class="gens">${left.map(id => chef && open
+        ? `<li><button class="ligne" data-act="choose" data-id="${esc(id)}" aria-pressed="${chosen === id}"><span>${who(g, id)}${id === me ? ' (toi)' : ''}${line(id)}</span></button></li>`
+        : `<li><div class="ligne"><span>${who(g, id)}${id === me ? ' (toi)' : ''}${line(id)}</span></div></li>`).join('')}</ul>`,
+    actions: !chef ? '' : !open ? `<button class="grand second" data-act="open">Afficher les réponses sans attendre ${late}</button>`
+      : `<button class="grand" data-act="reveal" ${chosen ? '' : 'disabled'}>${chosen ? `Dévoiler ${chosen === me ? 'mon numéro' : esc(g.names[chosen])}` : "Choisis quelqu'un dans la liste"}</button>`,
     aide: rules + troubles(g),
   });
 }
@@ -215,6 +221,7 @@ const acts = {
   start: () => play(g => table.list().length >= MIN && start(table.list(), g?.used)),
   next: () => play(g => table.list().length >= MIN && g.phase === 'bilan' && next(g, table.list())),
   theme: () => play(otherTheme),
+  open: () => play(showAnswers),
   baton: () => play(g => takeOver(g, table.me.id)),
   reveal: () => { const id = chosen; if (id) play(g => reveal(g, id)); },
   choose: id => { chosen = chosen === id ? null : id; render(); },

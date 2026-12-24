@@ -53,6 +53,9 @@ export function next(g, players) {
 
 export const otherTheme = g => g.phase === 'manche' && !g.shown.length ? withTheme(g) : g;
 
+// Le chef n'attend plus les retardataires. La clé change avec le thème, et tout se recache.
+export const showAnswers = g => ({ ...g, open: g.key });
+
 export const takeOver = (g, id) => g.seats.includes(id) ? { ...g, chef: id } : g;
 
 // Fausse note : la carte dévoilée est plus petite que la précédente.

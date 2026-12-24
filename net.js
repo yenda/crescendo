@@ -59,7 +59,10 @@ export class Table {
       if (err) return;
       this.setOnline(true);
       this.sit(this.me);
-      this.send('coucou', { id: this.me.id }, false);
+      this.hello(true);
+      // Un relais qui ne garde rien peut aussi perdre un message : on se répète, tout se rattrape.
+      clearInterval(this.beat);
+      this.beat = setInterval(mine(() => { if (this.online && !this.keeps) this.hello(false); }), 4000);
       setTimeout(mine(() => { this.ready = true; this.onChange(this); }), 1500);
       // Le relais a tout oublié (redémarrage) : on lui rend la partie.
       const kept = this.game;
@@ -92,12 +95,14 @@ export class Table {
     } else if (name === 'coucou') {
       // Quelqu'un arrive ou revient : on se présente, et l'un de nous lui renvoie la partie.
       if (!value || value.id === this.me.id) return;
-      this.sit(this.me);
-      const heard = this.heard;
-      setTimeout(() => { if (this.game && this.heard === heard && !this.closed) this.send('jeu', this.game); }, 100 + Math.random() * 500);
-      return;
-    }
-    else if (name.startsWith('j/')) {
+      this.players.set(value.id, value.me); this.seen.add(value.id);
+      const heard = this.heard, behind = value.rev < (this.game?.rev || 0);
+      setTimeout(() => {
+        if (this.closed) return;
+        if (value.first) this.hello(false);
+        if (behind && this.heard === heard) this.send('jeu', this.game);
+      }, 100 + Math.random() * 500);
+    } else if (name.startsWith('j/')) {
       const id = name.slice(2); this.seen.add(id);
       if (value) this.players.set(id, { ...value, id });
       else { this.players.delete(id); if (id === this.me.id) { this.close(); return this.onGone(); } }
@@ -122,10 +127,11 @@ export class Table {
     c.publish(`${this.topic}/${name}`, text, { qos: 1, retain, properties: { messageExpiryInterval: KEEP } });
   }
 
+  hello(first) { return this.send('coucou', { id: this.me.id, me: this.me, rev: this.game?.rev || 0, first }, false); }
   play(game) { return this.send('jeu', { ...game, rev: (this.game?.rev || 0) + 1 }); }
   sit(me) { this.me = me; return this.send('j/' + me.id, me); }
   remove(id) { return this.send('j/' + id, null); }
-  close() { this.closed = true; const c = this.client; setTimeout(() => c?.end(), 300); }
+  close() { this.closed = true; clearInterval(this.beat); const c = this.client; setTimeout(() => c?.end(), 300); }
 
   // Par ordre d'arrivée, le même sur tous les téléphones.
   list() { return [...this.players.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); }
