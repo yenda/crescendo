@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Crescendo, le jeu qui va du plus doux au plus fort</title>
+<meta name="description" content="Un jeu d'ambiance coopératif, de 3 à 8, chacun sur son téléphone.">
+<meta name="theme-color" content="#F9C8D6">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23F9C8D6'/%3E%3Cpath d='M5 16 27 6v20z' fill='%23C8002F'/%3E%3C/svg%3E">
+<link rel="preload" href="vendor/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="net" role="status" hidden></div>
+<main id="app"><noscript>Active JavaScript pour jouer.</noscript></main>
+<div id="toast" role="status"></div>
+<script src="vendor/mqtt.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+@font-face {
+  font-family: 'Bricolage'; src: url(vendor/bricolage-grotesque.woff2) format('woff2');
+  font-weight: 200 800; font-stretch: 75% 100%; font-display: swap;
+}
+:root {
+  --dragee: #F9C8D6; --poudre: #FDE9EF; --aubergine: #2A0B3F; --velours: #C8002F; --laiton: #FFC93C;
+  --doux: #6B4A7A;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--dragee); color: var(--aubergine); -webkit-text-size-adjust: 100%; }
+body { font: 400 1.0625rem/1.45 'Bricolage', system-ui, sans-serif; min-height: 100dvh; }
+main { max-width: 30rem; margin: 0 auto; padding: max(1rem, env(safe-area-inset-top)) 1.25rem calc(2rem + env(safe-area-inset-bottom)); }
+section:not(:empty) { margin-bottom: 1.5rem; }
+h2 { font-weight: 700; font-size: 1.25rem; line-height: 1.2; margin-bottom: .6rem; }
+p + p { margin-top: .5rem; }
+.doux { color: var(--doux); }
+
+/* Titre : le mot lui-même monte en puissance */
+.titre { display: flex; align-items: baseline; line-height: .95; margin: 1.5rem 0 .25rem; }
+.titre span { font-size: calc(min(100vw, 30rem) * (.1 + var(--i) * .0235)); font-weight: calc(200 + var(--i) * 75); font-stretch: calc(75% + var(--i) * 3%); }
+.accroche { font-size: 1.1875rem; max-width: 24rem; }
+
+/* Le soufflet : le signe « crescendo » des partitions */
+.soufflet { display: block; width: 100%; height: 3.5rem; overflow: visible; }
+.soufflet .trait { fill: none; stroke: var(--aubergine); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.soufflet .plein { fill: var(--velours); }
+.bornes { display: flex; justify-content: space-between; gap: 1.5rem; margin-top: .35rem; line-height: 1.2; }
+.bornes > :last-child { text-align: right; font-weight: 700; }
+.bornes b { display: block; font-size: 1.5rem; line-height: 1.1; }
+.bornes > :first-child b { font-weight: 300; }
+.bornes > :last-child b { font-weight: 800; }
+
+/* Les cordes : la vie de l'équipe */
+.cordes { width: 100%; display: block; overflow: visible; }
+.cordes path { fill: none; stroke: var(--aubergine); stroke-width: 2; stroke-linecap: round; }
+.cordes .cassee { stroke: var(--velours); }
+.etat { display: flex; justify-content: space-between; gap: 1rem; margin-top: .4rem; font-size: .9375rem; }
+
+label { display: block; font-weight: 600; margin-bottom: .3rem; }
+input { width: 100%; font: inherit; font-size: 1.125rem; color: inherit; background: var(--poudre); border: 2px solid var(--aubergine); border-radius: .4rem; padding: .7rem .8rem; }
+input::placeholder { color: var(--doux); opacity: 1; }
+#code { text-transform: uppercase; letter-spacing: .2em; font-weight: 700; }
+#code::placeholder { letter-spacing: 0; text-transform: none; font-weight: 400; }
+.champ { margin-bottom: 1rem; }
+
+button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+.grand { display: block; width: 100%; min-height: 3.5rem; padding: .7rem 1rem; font-size: 1.1875rem; font-weight: 700; line-height: 1.2; color: #fff; background: var(--velours); border: 0; border-radius: .4rem; }
+.second { color: var(--aubergine); background: none; border: 2px solid var(--aubergine); }
+.grand + .grand { margin-top: .7rem; }
+.grand:disabled { background: none; color: var(--doux); border: 2px dashed var(--doux); cursor: default; }
+.lien { background: none; border: 0; padding: .6rem 0; text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
+.lien:disabled { opacity: .5; }
+:focus-visible { outline: 3px solid var(--velours); outline-offset: 3px; }
+
+.theme { font-size: clamp(1.75rem, 8vw, 2.25rem); font-weight: 800; line-height: 1.08; letter-spacing: -.015em; text-wrap: balance; margin-bottom: 1rem; }
+
+/* Mon numéro : 1 est un murmure, 10 remplit la carte */
+.carte { display: flex; align-items: center; justify-content: center; width: 100%; height: 8.5rem; border: 0; border-radius: .4rem; background: var(--aubergine); color: var(--dragee); font-size: 1.1875rem; font-weight: 600; overflow: hidden; }
+.carte.vue { background: color-mix(in srgb, var(--velours) calc(var(--n) * 10%), var(--poudre)); color: var(--aubergine); }
+.carte.vue.fort { color: #fff; }
+.carte.vue b { font-size: calc(2rem + var(--n) * .75rem); font-weight: calc(140 + var(--n) * 66); line-height: 1; animation: monte .35s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes monte { from { transform: scale(.4); } }
+
+.rep { display: flex; gap: .5rem; }
+.rep input { flex: 1; min-width: 0; }
+.rep button { width: auto; min-height: 0; padding: .7rem 1rem; font-size: 1.0625rem; }
+.dit { font-size: 1.1875rem; font-weight: 600; }
+
+/* Les joueurs */
+.gens { list-style: none; padding: 0; border-top: 2px solid var(--aubergine); }
+.gens li { border-bottom: 1px solid color-mix(in srgb, var(--aubergine) 35%, transparent); }
+.ligne { display: flex; align-items: center; gap: .8rem; width: 100%; min-height: 3.5rem; padding: .5rem 0; background: none; border: 0; text-align: left; line-height: 1.25; }
+button.ligne { padding-inline: .7rem; }
+.ligne > span:not(.num) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ligne strong { font-weight: 700; }
+.ligne q { display: block; quotes: '«\00a0' '\00a0»'; }
+.ligne em { font-style: normal; display: block; color: var(--doux); }
+button.ligne[aria-pressed=true] { background: var(--aubergine); color: var(--poudre); }
+button.ligne[aria-pressed=true] em { color: var(--dragee); }
+.chef { display: inline-block; background: var(--laiton); color: var(--aubergine); font-size: .875rem; font-weight: 700; padding: 0 .45rem; border-radius: .25rem; margin-left: .3rem; }
+.num { flex: none; width: 3.25rem; height: 2.75rem; display: grid; place-items: center; border-radius: .3rem; font-size: calc(1.1rem + var(--n) * .09rem); font-weight: calc(200 + var(--n) * 60); background: color-mix(in srgb, var(--velours) calc(var(--n) * 10%), var(--poudre)); }
+.num.fort { color: #fff; }
+.fausse { color: var(--velours); font-weight: 700; display: block; }
+
+.codegeant { font-size: clamp(3rem, 17vw, 4.75rem); font-weight: 800; letter-spacing: .06em; line-height: 1; }
+.qr { display: block; width: 11rem; height: 11rem; background: #fff; padding: .6rem; border-radius: .4rem; margin: 1rem 0; }
+.verdict { font-size: clamp(2.5rem, 13vw, 3.75rem); font-weight: 800; line-height: .98; letter-spacing: -.02em; margin-bottom: .6rem; text-wrap: balance; }
+
+details { border-top: 2px solid var(--aubergine); padding-top: .3rem; }
+summary { cursor: pointer; font-weight: 600; padding: .6rem 0; }
+details ol { padding-left: 1.3rem; }
+details li + li { margin-top: .4rem; }
+.pied { font-size: .9375rem; color: var(--doux); }
+
+#net { position: sticky; top: 0; z-index: 2; background: var(--aubergine); color: var(--poudre); text-align: center; padding: .6rem 1rem; font-weight: 600; }
+#toast { position: fixed; left: 50%; bottom: calc(1.25rem + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--aubergine); color: var(--poudre); padding: .7rem 1.1rem; border-radius: .4rem; font-weight: 600; width: max-content; max-width: calc(100vw - 2.5rem); }
+#toast:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
