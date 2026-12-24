@@ -12,7 +12,8 @@ S'il reste une corde après cinq manches, c'est gagné.
 Des fichiers statiques, sans étape de construction ni serveur à nous. Les téléphones se parlent par un
 relais MQTT public (HiveMQ, ou EMQX s'il ne répond pas) ; les messages sont chiffrés avec une clé tirée
 du code de la table. Qui connaît le code peut donc entrer.
-Le relais garde le dernier état de la table, et l'oublie 24 heures après le dernier geste.
+HiveMQ garde le dernier état de la table et l'oublie 24 heures après le dernier geste ; EMQX ne garde rien.
+Un téléphone qui arrive ou revient redemande la partie aux autres.
 
 - `themes.js` : les thèmes, un par ligne. Ajoutez les vôtres ici.
 - `game.js` : les règles. `net.js` : la table partagée. `app.js` : les écrans.

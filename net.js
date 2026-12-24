@@ -34,6 +34,7 @@ export class Table {
     Object.assign(this, { code, me, onChange, onGone });
     this.players = new Map(); this.game = undefined; this.online = false; this.ready = false;
     this.queue = Promise.resolve();
+    this.heard = 0; // nombre d'états de partie reçus
   }
 
   async open() {
@@ -46,25 +47,32 @@ export class Table {
     this.connect();
   }
 
-  // Une connexion neuve relit toujours l'état gardé par le relais.
+  // Une connexion neuve relit l'état gardé par le relais, ou le redemande aux autres téléphones.
   connect() {
     if (this.closed) return;
     this.client?.end(true);
     this.setOnline(false);
-    const seen = this.seen = { game: false };
     const url = RELAYS[LETTERS.indexOf(this.code[0]) % RELAYS.length];
     const c = this.client = mqtt.connect(url, { protocolVersion: 5, keepalive: 20, reconnectPeriod: 1500, connectTimeout: 8000, clean: true });
     const mine = f => (...a) => { if (c === this.client && !this.closed) f(...a); };
-    c.on('connect', mine(() => c.subscribe(this.topic + '/#', { qos: 1 }, mine(err => {
+    c.on('connect', mine(() => { const heard = this.heard, seen = this.seen = new Set(); this.keeps = false; c.subscribe(this.topic + '/#', { qos: 1 }, mine(err => {
       if (err) return;
       this.setOnline(true);
       this.sit(this.me);
+      this.send('coucou', { id: this.me.id }, false);
       setTimeout(mine(() => { this.ready = true; this.onChange(this); }), 1500);
       // Le relais a tout oublié (redémarrage) : on lui rend la partie.
       const kept = this.game;
-      if (kept) setTimeout(mine(() => { if (!seen.game) this.play(kept); }), 3000);
-    }))));
-    c.on('message', mine((topic, payload) => {
+      if (kept) setTimeout(mine(() => { if (this.heard === heard) this.send('jeu', kept); }), 3000);
+      // Parti pendant notre absence : un relais qui garde l'état ne le connaît plus.
+      setTimeout(mine(() => {
+        if (this.seen !== seen || !this.keeps || !this.online) return;
+        for (const id of [...this.players.keys()]) if (!seen.has(id)) this.players.delete(id);
+        this.onChange(this);
+      }), 3000);
+    })); }));
+    c.on('message', mine((topic, payload, packet) => {
+      if (packet.retain) this.keeps = true;
       const text = payload.toString();
       this.queue = this.queue.then(() => this.receive(topic.slice(this.topic.length + 1), text)).catch(() => {});
     }));
@@ -77,9 +85,20 @@ export class Table {
   async receive(name, text) {
     if (this.closed) return;
     const value = text ? await this.decrypt(text) : null;
-    if (name === 'jeu') { if (value) { this.game = value; this.seen.game = this.ready = true; } }
+    if (name === 'jeu') {
+      if (!value) return;
+      this.heard++; this.ready = true;
+      if ((value.rev || 0) >= (this.game?.rev || 0)) this.game = value; // jamais de retour en arrière
+    } else if (name === 'coucou') {
+      // Quelqu'un arrive ou revient : on se présente, et l'un de nous lui renvoie la partie.
+      if (!value || value.id === this.me.id) return;
+      this.sit(this.me);
+      const heard = this.heard;
+      setTimeout(() => { if (this.game && this.heard === heard && !this.closed) this.send('jeu', this.game); }, 100 + Math.random() * 500);
+      return;
+    }
     else if (name.startsWith('j/')) {
-      const id = name.slice(2);
+      const id = name.slice(2); this.seen.add(id);
       if (value) this.players.set(id, { ...value, id });
       else { this.players.delete(id); if (id === this.me.id) { this.close(); return this.onGone(); } }
     }
@@ -97,13 +116,13 @@ export class Table {
     return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, this.key, data)));
   }
 
-  async send(name, value) {
+  async send(name, value, retain = true) {
     const c = this.client, text = value === null ? '' : await this.encrypt(value);
     if (c !== this.client || !this.online) return;
-    c.publish(`${this.topic}/${name}`, text, { qos: 1, retain: true, properties: { messageExpiryInterval: KEEP } });
+    c.publish(`${this.topic}/${name}`, text, { qos: 1, retain, properties: { messageExpiryInterval: KEEP } });
   }
 
-  play(game) { return this.send('jeu', game); }
+  play(game) { return this.send('jeu', { ...game, rev: (this.game?.rev || 0) + 1 }); }
   sit(me) { this.me = me; return this.send('j/' + me.id, me); }
   remove(id) { return this.send('j/' + id, null); }
   close() { this.closed = true; const c = this.client; setTimeout(() => c?.end(), 300); }
