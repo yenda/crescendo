@@ -1,6 +1,12 @@
 // La table partagée. Aucun serveur à nous : les téléphones passent par un relais MQTT public,
 // et tout ce qui y circule est chiffré avec une clé tirée du code de la table.
-const RELAYS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+// `keeps` : le relais garde le dernier état, et sait l'oublier. Au second, qui n'oublie pas,
+// on ne laisse rien : les téléphones se répètent la partie. (public/public est son accès libre.)
+const RELAYS = [
+  { url: 'wss://broker.hivemq.com:8884/mqtt', keeps: true, options: { protocolVersion: 5 } },
+  { url: 'wss://public.cloud.shiftr.io', keeps: false, options: { protocolVersion: 4, username: 'public', password: 'public' } },
+];
+const BEAT = 4000, SILENT = 25000;
 const KEEP = 24 * 3600; // le relais oublie la table un jour après le dernier geste
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // sans I ni O, qui se confondent avec 1 et 0
 
@@ -17,7 +23,7 @@ const answers = url => new Promise(ok => {
 // La première lettre du code dit quel relais utiliser : tout le monde arrive au même endroit.
 export async function newCode() {
   for (let r = 0; r < RELAYS.length; r++) {
-    if (!await answers(RELAYS[r])) continue;
+    if (!await answers(RELAYS[r].url)) continue;
     const pick = xs => xs[crypto.getRandomValues(new Uint32Array(1))[0] % xs.length];
     const first = pick([...LETTERS].filter((_, i) => i % RELAYS.length === r));
     return first + Array.from({ length: 4 }, () => pick(LETTERS)).join('');
@@ -34,6 +40,7 @@ export class Table {
     Object.assign(this, { code, me, onChange, onGone });
     this.players = new Map(); this.game = undefined; this.online = false; this.ready = false;
     this.queue = Promise.resolve();
+    this.gone = new Set(); // partis : un message en retard ne les fait pas revenir
     this.heard = 0; // nombre d'états de partie reçus
   }
 
@@ -41,7 +48,7 @@ export class Table {
     const enc = new TextEncoder();
     const base = await crypto.subtle.importKey('raw', enc.encode(this.code), 'PBKDF2', false, ['deriveBits']);
     const bits = new Uint8Array(await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('crescendo-v1'), iterations: 150000 }, base, 384));
+      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('crescendo-v2'), iterations: 150000 }, base, 384));
     this.topic = 'crescendo/' + [...bits.slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('');
     this.key = await crypto.subtle.importKey('raw', bits.slice(16), 'AES-GCM', false, ['encrypt', 'decrypt']);
     this.connect();
@@ -52,17 +59,18 @@ export class Table {
     if (this.closed) return;
     this.client?.end(true);
     this.setOnline(false);
-    const url = RELAYS[LETTERS.indexOf(this.code[0]) % RELAYS.length];
-    const c = this.client = mqtt.connect(url, { protocolVersion: 5, keepalive: 20, reconnectPeriod: 1500, connectTimeout: 8000, clean: true });
+    const { url, keeps, options } = RELAYS[LETTERS.indexOf(this.code[0]) % RELAYS.length];
+    this.keeps = keeps;
+    const c = this.client = mqtt.connect(url, { ...options, keepalive: 20, reconnectPeriod: 1500, connectTimeout: 8000, clean: true });
     const mine = f => (...a) => { if (c === this.client && !this.closed) f(...a); };
-    c.on('connect', mine(() => { const heard = this.heard, seen = this.seen = new Set(); this.keeps = false; c.subscribe(this.topic + '/#', { qos: 1 }, mine(err => {
+    c.on('connect', mine(() => { const heard = this.heard, seen = this.seen = new Set(); c.subscribe(this.topic + '/#', { qos: 1 }, mine(err => {
       if (err) return;
       this.setOnline(true);
       this.sit(this.me);
       this.hello(true);
       // Un relais qui ne garde rien peut aussi perdre un message : on se répète, tout se rattrape.
       clearInterval(this.beat);
-      this.beat = setInterval(mine(() => { if (this.online && !this.keeps) this.hello(false); }), 4000);
+      this.beat = setInterval(mine(() => { if (this.online && !this.keeps) { this.hello(false); this.onChange(this); } }), BEAT);
       setTimeout(mine(() => { this.ready = true; this.onChange(this); }), 1500);
       // Le relais a tout oublié (redémarrage) : on lui rend la partie.
       const kept = this.game;
@@ -74,8 +82,7 @@ export class Table {
         this.onChange(this);
       }), 3000);
     })); }));
-    c.on('message', mine((topic, payload, packet) => {
-      if (packet.retain) this.keeps = true;
+    c.on('message', mine((topic, payload) => {
       const text = payload.toString();
       this.queue = this.queue.then(() => this.receive(topic.slice(this.topic.length + 1), text)).catch(() => {});
     }));
@@ -95,7 +102,9 @@ export class Table {
     } else if (name === 'coucou') {
       // Quelqu'un arrive ou revient : on se présente, et l'un de nous lui renvoie la partie.
       if (!value || value.id === this.me.id) return;
-      this.players.set(value.id, value.me); this.seen.add(value.id);
+      if (value.first) this.gone.delete(value.id);
+      if (this.gone.has(value.id)) return;
+      this.players.set(value.id, { ...value.me, last: Date.now() }); this.seen.add(value.id);
       const heard = this.heard, behind = value.rev < (this.game?.rev || 0);
       setTimeout(() => {
         if (this.closed) return;
@@ -104,8 +113,8 @@ export class Table {
       }, 100 + Math.random() * 500);
     } else if (name.startsWith('j/')) {
       const id = name.slice(2); this.seen.add(id);
-      if (value) this.players.set(id, { ...value, id });
-      else { this.players.delete(id); if (id === this.me.id) { this.close(); return this.onGone(); } }
+      if (value) { this.gone.delete(id); this.players.set(id, { ...value, id, last: Date.now() }); }
+      else { this.players.delete(id); this.gone.add(id); if (id === this.me.id) { this.close(); return this.onGone(); } }
     }
     this.onChange(this);
   }
@@ -124,7 +133,7 @@ export class Table {
   async send(name, value, retain = true) {
     const c = this.client, text = value === null ? '' : await this.encrypt(value);
     if (c !== this.client || !this.online) return;
-    c.publish(`${this.topic}/${name}`, text, { qos: 1, retain, properties: { messageExpiryInterval: KEEP } });
+    c.publish(`${this.topic}/${name}`, text, this.keeps ? { qos: 1, retain, properties: { messageExpiryInterval: KEEP } } : { qos: 1 });
   }
 
   hello(first) { return this.send('coucou', { id: this.me.id, me: this.me, rev: this.game?.rev || 0, first }, false); }
@@ -133,6 +142,9 @@ export class Table {
   remove(id) { return this.send('j/' + id, null); }
   close() { this.closed = true; clearInterval(this.beat); const c = this.client; setTimeout(() => c?.end(), 300); }
 
-  // Par ordre d'arrivée, le même sur tous les téléphones.
-  list() { return [...this.players.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); }
+  // Par ordre d'arrivée, le même sur tous les téléphones. Sans mémoire du relais, un long silence vaut un départ.
+  list() {
+    const here = p => this.keeps || p.id === this.me.id || Date.now() - p.last < SILENT;
+    return [...this.players.values()].filter(here).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+  }
 }

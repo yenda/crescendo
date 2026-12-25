@@ -1,7 +1,7 @@
 // Les règles, sans écran ni réseau : chaque fonction prend une partie et en rend une nouvelle.
 import { THEMES } from './themes.js';
 
-export const ROUNDS = 5, MIN = 3, MAX = 8;
+export const ROUNDS = 5, MIN = 3, MAX = 8, OFFER = 3;
 
 const rnd = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 
@@ -11,32 +11,36 @@ export function shuffle(xs) {
   return a;
 }
 
-function pickTheme(used) {
-  const all = THEMES.map((_, i) => i), free = all.filter(i => !used.includes(i));
-  const pool = free.length ? free : all;
-  return pool[rnd(pool.length)];
-}
-
 const newKey = () => String(rnd(4294967295));
 
-function withTheme(g) {
-  const theme = pickTheme(g.used);
-  return { ...g, theme, used: [...g.used, theme].slice(-THEMES.length + 1), key: newKey() };
+// Trois défis jamais proposés, tant qu'il en reste.
+function draw(used) {
+  const left = u => THEMES.map((_, i) => i).filter(i => !u.includes(i));
+  if (left(used).length < OFFER) used = used.slice(-OFFER);
+  const offers = shuffle(left(used)).slice(0, OFFER);
+  return { offers, used: [...used, ...offers] };
 }
 
-function deal(g, players) {
+// D'abord le défi, ensuite les numéros : personne ne choisit en connaissant le sien.
+const toChoice = g => ({ ...g, ...draw(g.used), phase: 'choix', key: newKey(), theme: null, nums: {}, shown: [] });
+
+const newTurn = (g, players) => toChoice({
+  ...g, turn: newKey(), names: Object.fromEntries(g.seats.map(id => [id, players.find(p => p.id === id).name])),
+});
+
+export const canChange = g => g.phase === 'choix' || (g.phase === 'manche' && !g.shown.length);
+export const moreThemes = g => canChange(g) ? toChoice(g) : g;
+
+export function pick(g, theme) {
+  if (g.phase !== 'choix' || !theme) return g;
   const cards = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  return withTheme({
-    ...g, phase: 'manche', shown: [],
-    names: Object.fromEntries(g.seats.map(id => [id, players.find(p => p.id === id).name])),
-    nums: Object.fromEntries(g.seats.map((id, i) => [id, cards[i]])),
-  });
+  return { ...g, phase: 'manche', key: newKey(), theme, nums: Object.fromEntries(g.seats.map((id, i) => [id, cards[i]])) };
 }
 
 // players : [{id, name}] dans l'ordre d'arrivée
 export function start(players, used = []) {
   const seats = shuffle(players.slice(0, MAX).map(p => p.id));
-  return deal({ round: 1, seats, chef: seats[0], strings: seats.length, broken: 0, used }, players);
+  return newTurn({ round: 1, seats, chef: seats[0], strings: seats.length, broken: 0, used }, players);
 }
 
 export function nextChef(g, players) {
@@ -48,12 +52,10 @@ export function nextChef(g, players) {
 export function next(g, players) {
   const stay = g.seats.filter(id => players.some(p => p.id === id));
   const fresh = players.map(p => p.id).filter(id => !stay.includes(id));
-  return deal({ ...g, round: g.round + 1, chef: nextChef(g, players), seats: [...stay, ...fresh].slice(0, MAX) }, players);
+  return newTurn({ ...g, round: g.round + 1, chef: nextChef(g, players), seats: [...stay, ...fresh].slice(0, MAX) }, players);
 }
 
-export const otherTheme = g => g.phase === 'manche' && !g.shown.length ? withTheme(g) : g;
-
-// Le chef n'attend plus les retardataires. La clé change avec le thème, et tout se recache.
+// Le chef n'attend plus les retardataires. La clé change avec le défi, et tout se recache.
 export const showAnswers = g => ({ ...g, open: g.key });
 
 export const takeOver = (g, id) => g.seats.includes(id) ? { ...g, chef: id } : g;

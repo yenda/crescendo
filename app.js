@@ -1,5 +1,5 @@
 import { THEMES } from './themes.js';
-import { ROUNDS, MIN, MAX, start, next, nextChef, otherTheme, showAnswers, takeOver, reveal, isWrong } from './game.js';
+import { ROUNDS, MIN, MAX, start, next, nextChef, canChange, moreThemes, pick, showAnswers, takeOver, reveal, isWrong } from './game.js';
 import { Table, newCode, cleanCode, validCode } from './net.js';
 
 const app = document.getElementById('app'), net = document.getElementById('net'), toast = document.getElementById('toast');
@@ -12,7 +12,7 @@ const plural = (n, un, des) => `${n} ${n > 1 ? des : un}`;
 
 let table = null;      // la table ouverte, ou null à l'accueil
 let peek = null;       // clé de la manche dont je regarde le numéro
-let chosen = null;     // joueur que le chef s'apprête à dévoiler
+let chosen = null;     // ce que le chef a touché : un défi à jouer, ou un joueur à dévoiler
 let busy = false;      // un geste est parti, on attend son retour
 
 // ---------- Affichage : des blocs fixes, réécrits seulement quand leur contenu change,
@@ -47,8 +47,9 @@ function strings(g) {
 }
 
 const rules = `<details><summary>Comment on joue</summary><ol>
+  <li>Le chef choisit un défi parmi trois, ou parmi ceux que vous écrivez.</li>
   <li>Chacun reçoit un numéro secret, de 1 à 10. Tous les numéros sont différents.</li>
-  <li>Un thème s'affiche. Invente une réponse aussi intense que ton numéro : 1 tout doux, 10 au maximum. Interdit de dire ton numéro, même par allusion.</li>
+  <li>Invente une réponse aussi intense que ton numéro : 1 tout doux, 10 au maximum. Interdit de dire ton numéro, même par allusion.</li>
   <li>Les réponses restent cachées, puis s'affichent toutes ensemble quand tout le monde a répondu.</li>
   <li>Le chef répond aussi, puis dévoile tout le monde du plus petit au plus grand, lui compris.</li>
   <li>Un numéro plus petit que le précédent est une fausse note : une corde casse.</li>
@@ -89,7 +90,7 @@ const said = a => a === undefined ? '<em>cherche encore</em>' : a === '' ? '<em>
 const who = (g, id) => `<strong>${esc(g.names[id])}</strong>${id === g.chef ? '<span class="chef">chef</span>' : ''}`;
 
 function troubles(g) {
-  const others = table.list().filter(p => !mine(p)), playing = g?.phase === 'manche';
+  const others = table.list().filter(p => !mine(p)), playing = g?.phase === 'manche' || g?.phase === 'choix';
   const takes = playing && g.chef !== table.me.id && g.seats.includes(table.me.id);
   return `<details><summary>Quelqu'un est parti ?</summary>
     ${takes ? `<button class="lien" data-act="baton">Diriger à la place de ${esc(g.names[g.chef])}</button>` : ''}
@@ -116,8 +117,38 @@ function sequence(g) {
   return g.shown.map((id, i) => `<li><div class="ligne">${num(g, id)}<span>${who(g, id)}${said(answerOf(g, id) ?? '')}${isWrong(g, i) ? '<span class="fausse">Fausse note, une corde casse</span>' : ''}</span></div></li>`).join('');
 }
 
+// Les défis en jeu : les trois tirés, puis ceux que les joueurs ont écrits pour cette manche.
+const optionsOf = g => [
+  ...g.offers.map(i => ({ id: 'defi-' + i, theme: THEMES[i] })),
+  ...table.list().filter(p => p.turn === g.turn && p.idea).map(p => ({ id: 'idee-' + p.id, theme: p.idea, by: mine(p) ? 'toi' : p.name })),
+];
+
+function choosing(g) {
+  const me = table.me.id, chef = g.chef === me, options = optionsOf(g);
+  if (chosen && !options.some(o => o.id === chosen)) chosen = null;
+  const wrote = table.players.get(me)?.turn === g.turn && table.players.get(me)?.idea;
+  const text = o => `<span><strong>${esc(o.theme[0])}</strong><em>1 : ${esc(o.theme[1])}</em><em>10 : ${esc(o.theme[2])}</em>${o.by ? `<span class="chef par">proposé par ${esc(o.by)}</span>` : ''}</span>`;
+  paint({
+    tete: strings(g),
+    corps: `<h1 class="theme">${chef ? 'Choisis le défi' : `${esc(g.names[g.chef])} choisit le défi`}</h1>
+      <p class="doux" style="margin-bottom:.6rem">${chef ? 'Tout le monde voit cette liste, demande l\'avis des autres.' : 'Dis lequel te fait envie, ou écris le tien.'}</p>
+      <ul class="gens defis">${options.map(o => chef
+        ? `<li><button class="ligne" data-act="choose" data-id="${esc(o.id)}" aria-pressed="${chosen === o.id}">${text(o)}</button></li>`
+        : `<li><div class="ligne">${text(o)}</div></li>`).join('')}</ul>`,
+    numero: chef ? `<button class="grand" data-act="pick" ${chosen ? '' : 'disabled'}>${chosen ? 'Jouer ce défi' : 'Touche un défi de la liste'}</button>
+      <button class="grand second" data-act="more">Trois autres défis</button>` : '',
+    reponse: wrote ? '<button class="lien" data-act="unwrite">Retirer mon défi</button>'
+      : `<details><summary>Écrire un défi</summary><form data-form="idea" data-turn="${g.turn}">
+        <div class="champ"><label for="i-ask">Le défi</label><input id="i-ask" maxlength="90" autocomplete="off" placeholder="Une excuse pour rater le repas de Noël"></div>
+        <div class="champ"><label for="i-low">Un 1, c'est…</label><input id="i-low" maxlength="50" autocomplete="off" placeholder="personne ne se vexe"></div>
+        <div class="champ"><label for="i-high">Un 10, c'est…</label><input id="i-high" maxlength="50" autocomplete="off" placeholder="on ne t'invite plus jamais"></div>
+        <button class="grand second">Proposer ce défi</button></form></details>`,
+    aide: rules + troubles(g),
+  });
+}
+
 function playing(g) {
-  const me = table.me.id, seated = g.seats.includes(me), chef = g.chef === me, [ask, low, high] = THEMES[g.theme];
+  const me = table.me.id, seated = g.seats.includes(me), chef = g.chef === me, [ask, low, high] = g.theme;
   const seen = seated && (peek === g.key || g.shown.includes(me)), n = g.nums[me], ans = answerOf(g, me);
   const left = g.seats.filter(id => !g.shown.includes(id)), missing = left.filter(id => answerOf(g, id) === undefined);
   if (chosen && !left.includes(chosen)) chosen = null;
@@ -129,7 +160,7 @@ function playing(g) {
     tete: strings(g),
     corps: `<h1 class="theme">${esc(ask)}</h1>${wedge(seen ? n : 0)}
       <div class="bornes"><span><b>1</b>${esc(low)}</span><span><b>10</b>${esc(high)}</span></div>
-      ${chef && !g.shown.length ? '<button class="lien" data-act="theme">Changer de thème</button>' : ''}`,
+      ${chef && canChange(g) ? '<button class="lien" data-act="more">Changer de défi</button>' : ''}`,
     numero: !seated ? '<p class="accroche">La manche est en cours. Tu joues dès la prochaine.</p>'
       : seen ? `<button class="carte vue${n > 5 ? ' fort' : ''}" style="--n:${n}" data-act="peek" aria-label="Ton numéro est ${n}. Touche pour le cacher."><b>${n}</b></button>`
       : '<button class="carte" data-act="peek">Touche pour voir ton numéro</button>',
@@ -155,7 +186,7 @@ function between(g) {
   const ps = table.list(), w = wrongs(g), chef = ps.length ? nextChef(g, ps) : null;
   paint({
     tete: strings(g),
-    corps: `<h1 class="verdict">${w ? plural(w, 'fausse note', 'fausses notes') : 'Accord parfait'}</h1><p class="doux">${esc(THEMES[g.theme][0])}</p>`,
+    corps: `<h1 class="verdict">${w ? plural(w, 'fausse note', 'fausses notes') : 'Accord parfait'}</h1><p class="doux">${esc(g.theme[0])}</p>`,
     gens: `<ul class="gens">${sequence(g)}</ul>`,
     actions: `<button class="grand" data-act="next" ${ps.length < MIN ? 'disabled' : ''}>${goLabel(ps.length, 'Manche suivante')}</button>
       ${chef ? `<p class="doux" style="margin-top:.6rem">${chef === table.me.id ? 'Tu prends la baguette.' : `${esc(table.players.get(chef).name)} prend la baguette.`}</p>` : ''}`,
@@ -172,7 +203,7 @@ function over(g) {
   paint({
     tete: strings(g),
     corps: `<h1 class="verdict">${title}</h1><p class="accroche">${text}</p>`,
-    gens: `<h2>Dernière manche</h2><p class="doux" style="margin-bottom:.6rem">${esc(THEMES[g.theme][0])}</p><ul class="gens">${sequence(g)}</ul>`,
+    gens: `<h2>Dernière manche</h2><p class="doux" style="margin-bottom:.6rem">${esc(g.theme[0])}</p><ul class="gens">${sequence(g)}</ul>`,
     actions: `<button class="grand" data-act="start" ${ps.length < MIN ? 'disabled' : ''}>${goLabel(ps.length, 'Rejouer')}</button>`,
     aide: rules + troubles(g),
   });
@@ -183,8 +214,8 @@ function render() {
   const g = table.game;
   net.hidden = table.online; net.textContent = table.ready ? 'Connexion perdue, on te reconnecte…' : 'Connexion à la table…';
   if (!table.ready) return paint({ corps: `<p class="accroche">Table ${table.code}</p>` });
-  if (g) store.set('jeu:' + table.code, { at: Date.now(), game: g });
-  (!g ? lobby : { manche: playing, bilan: between, fin: over }[g.phase])(g);
+  if (g) store.set('partie:' + table.code, { at: Date.now(), game: g });
+  (!g ? lobby : { choix: choosing, manche: playing, bilan: between, fin: over }[g.phase])(g);
 }
 
 // ---------- Gestes ----------
@@ -195,8 +226,8 @@ function sit(change) { const me = { ...table.me, ...change }; store.set('moi:' +
 
 function enter(code, name) {
   store.set('nom', name);
-  const before = store.get('moi:' + code), kept = store.get('jeu:' + code);
-  const me = { id: before?.id || crypto.randomUUID().slice(0, 8), at: before?.at || Date.now(), key: before?.key, ans: before?.ans, name };
+  const before = store.get('moi:' + code), kept = store.get('partie:' + code);
+  const me = { id: before?.id || crypto.randomUUID().slice(0, 8), at: before?.at || Date.now(), key: before?.key, ans: before?.ans, turn: before?.turn, idea: before?.idea, name };
   store.set('moi:' + code, me); store.set('table', code);
   history.replaceState(null, '', '#' + code);
   peek = chosen = null; busy = false;
@@ -220,7 +251,9 @@ function play(f) {
 const acts = {
   start: () => play(g => table.list().length >= MIN && start(table.list(), g?.used)),
   next: () => play(g => table.list().length >= MIN && g.phase === 'bilan' && next(g, table.list())),
-  theme: () => play(otherTheme),
+  more: () => play(moreThemes),
+  pick: () => { const o = optionsOf(table.game).find(o => o.id === chosen); if (o) play(g => pick(g, o.theme)); },
+  unwrite: () => write(null),
   open: () => play(showAnswers),
   baton: () => play(g => takeOver(g, table.me.id)),
   reveal: () => { const id = chosen; if (id) play(g => reveal(g, id)); },
@@ -246,6 +279,11 @@ function answer(ans) {
   sit({ key: table.game.key, ans });
 }
 
+function write(idea) {
+  if (!table.online) return say('Pas de connexion. Attends un instant.');
+  sit({ turn: table.game.turn, idea });
+}
+
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (b && !b.disabled) acts[b.dataset.act](b.dataset.id);
@@ -257,6 +295,10 @@ document.addEventListener('submit', async e => {
   if (kind === 'answer') {
     const text = document.getElementById('rep').value.trim();
     return text ? answer(text) : say('Écris ta réponse, ou dis-la à voix haute.');
+  }
+  if (kind === 'idea') {
+    const idea = ['i-ask', 'i-low', 'i-high'].map(id => document.getElementById(id).value.trim());
+    return idea.every(Boolean) ? write(idea) : say('Remplis les trois cases : le défi, le 1 et le 10.');
   }
   const field = document.getElementById('nom'), name = field.value.trim();
   if (!name) { field.focus(); return say('Écris ton prénom.'); }
